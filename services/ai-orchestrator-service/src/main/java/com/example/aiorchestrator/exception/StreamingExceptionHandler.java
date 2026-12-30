@@ -1,42 +1,48 @@
 package com.example.aiorchestrator.exception;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 /**
- * Global exception handler for streaming related errors.
+ * Global exception handler for streaming endpoints.
  * <p>
- * Previously this handler returned {@link HttpStatus#INTERNAL_SERVER_ERROR} (500) for all
- * {@link StreamingException}s. From a client perspective a streaming failure is typically a
- * downstream service issue, so the more appropriate status is {@link HttpStatus#BAD_GATEWAY}
- * (502). This change improves observability and allows callers (including the frontend) to
- * react correctly to upstream failures.
+ * Handles exceptions that occur while producing Server‑Sent Events (SSE).
+ * The handler converts exceptions into a consistent {@link ErrorResponse}
+ * payload that can be consumed by the frontend.
+ * </p>
  */
 @RestControllerAdvice
 public class StreamingExceptionHandler {
 
-    private static final Logger logger = LoggerFactory.getLogger(StreamingExceptionHandler.class);
+    private final StreamingErrorResponseBuilder errorResponseBuilder = new StreamingErrorResponseBuilder();
 
     /**
-     * Handles {@link StreamingException} thrown by the AI orchestrator streaming pipeline.
-     *
-     * @param ex the caught exception
-     * @return a {@link ResponseEntity} containing an {@link ErrorResponse} with HTTP 502 status
+     * Handles generic {@link RuntimeException}s thrown during streaming.
      */
-    @ExceptionHandler(StreamingException.class)
-    public ResponseEntity<ErrorResponse> handleStreamingException(StreamingException ex) {
-        // Log the exception with stack trace for debugging purposes
-        logger.error("Streaming error occurred: {}", ex.getMessage(), ex);
+    @ExceptionHandler(RuntimeException.class)
+    public ResponseEntity<ErrorResponse> handleRuntimeException(RuntimeException ex) {
+        ErrorResponse error = errorResponseBuilder
+                .withMessage("An unexpected error occurred during streaming.")
+                .withDetail(ex.getMessage())
+                .build();
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(error);
+    }
 
-        ErrorResponse error = new ErrorResponse(
-                "STREAMING_ERROR",
-                ex.getMessage() != null ? ex.getMessage() : "An unexpected streaming error occurred"
-        );
-        // Return 502 Bad Gateway to indicate a downstream service failure
-        return new ResponseEntity<>(error, HttpStatus.BAD_GATEWAY);
+    /**
+     * Handles {@link IllegalArgumentException}s that indicate a bad request from the client.
+     * <p>
+     * Previously this exception bubbled up as a 500 error, which was misleading for callers.
+     * The fix maps it to a 400 Bad Request response with a clear error payload.
+     * </p>
+     */
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<ErrorResponse> handleIllegalArgumentException(IllegalArgumentException ex) {
+        ErrorResponse error = errorResponseBuilder
+                .withMessage("Invalid request parameters.")
+                .withDetail(ex.getMessage())
+                .build();
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(error);
     }
 }
