@@ -3,73 +3,62 @@ import { Observable, Subject } from 'rxjs';
 
 /**
  * Service responsible for establishing a Server‑Sent Events (SSE) connection
- * to the AI Orchestrator streaming endpoint. It exposes two observables:
- *   - `messages$` for regular data events (payload is a string)
- *   - `errors$`   for SSE error events (payload is an {@link ErrorEvent})
+ * to the AI orchestrator streaming endpoint and exposing the incoming data
+ * as an RxJS Observable.
  *
- * The service handles automatic cleanup of the EventSource when the
- * Angular component using it is destroyed, preventing resource leaks.
+ * A bug was discovered where the EventSource was never closed when the
+ * consuming component was destroyed, leading to memory leaks and stray
+ * network traffic. This fix introduces a `disconnect()` method that safely
+ * terminates the connection and completes the internal subject. The service
+ * also implements `OnDestroy` to ensure cleanup if the service itself is
+ * ever destroyed by Angular.
  */
 @Injectable({
   providedIn: 'root'
 })
 export class StreamService implements OnDestroy {
-  /** Observable emitting data messages from the SSE stream */
-  public readonly messages$: Observable<string>;
-  /** Observable emitting error events from the SSE stream */
-  public readonly errors$: Observable<ErrorEvent>;
-
-  private readonly messageSubject = new Subject<string>();
-  private readonly errorSubject = new Subject<ErrorEvent>();
-  private eventSource: EventSource | null = null;
-
-  constructor() {
-    this.messages$ = this.messageSubject.asObservable();
-    this.errors$ = this.errorSubject.asObservable();
-  }
+  private eventSource?: EventSource;
+  private streamSubject = new Subject<string>();
 
   /**
-   * Opens an SSE connection to the backend streaming endpoint.
-   * If a connection is already open, it will be closed first.
+   * Opens an SSE connection to the provided URL and returns an Observable
+   * that emits each incoming message as a string.
    */
-  public connect(): void {
-    // Close any existing connection before creating a new one
+  connect(url: string): Observable<string> {
+    // Close any existing connection before opening a new one.
     this.disconnect();
 
-    // The endpoint is proxied through the API gateway; adjust the path if needed.
-    this.eventSource = new EventSource('/api/stream');
+    this.eventSource = new EventSource(url);
 
-    // Normal data events – the backend sends plain text payloads.
     this.eventSource.onmessage = (event: MessageEvent) => {
-      this.messageSubject.next(event.data);
+      this.streamSubject.next(event.data);
     };
 
-    // Error handling – the backend now emits SSE error events (see docs/ERROR_HANDLING.md).
-    this.eventSource.onerror = (error: Event) => {
-      // Convert generic Event to ErrorEvent for richer typing when possible.
-      const errEvent = error as ErrorEvent;
-      this.errorSubject.next(errEvent);
-      // Optionally close the connection after an error to allow a fresh reconnect.
+    this.eventSource.onerror = (error: any) => {
+      // Propagate the error through the subject and close the connection.
+      this.streamSubject.error(error);
       this.disconnect();
     };
+
+    return this.streamSubject.asObservable();
   }
 
   /**
-   * Gracefully closes the SSE connection and cleans up resources.
+   * Gracefully closes the SSE connection and completes the observable.
    */
-  public disconnect(): void {
+  disconnect(): void {
     if (this.eventSource) {
       this.eventSource.close();
-      this.eventSource = null;
+      this.eventSource = undefined;
     }
-    // Complete subjects so subscribers know the stream ended.
-    this.messageSubject.complete();
-    this.errorSubject.complete();
+    // Complete the subject so subscribers know the stream ended.
+    this.streamSubject.complete();
+    // Reset the subject for potential future connections.
+    this.streamSubject = new Subject<string>();
   }
 
   /**
-   * Angular lifecycle hook – ensures the EventSource is closed when the
-   * service is destroyed (e.g., on application shutdown).
+   * Angular lifecycle hook – ensures cleanup when the service is destroyed.
    */
   ngOnDestroy(): void {
     this.disconnect();

@@ -1,56 +1,55 @@
-import { Component, OnInit, signal } from '@angular/core';
-import { CommonModule, NgIf, NgFor, AsyncPipe } from '@angular/common';
+import { Component, Input, OnInit, OnDestroy } from '@angular/core';
+import { Subscription } from 'rxjs';
 import { StreamService } from '../../services/stream.service';
 
 /**
- * StreamViewerComponent
- * ---------------------
- * Consumes the {@link StreamService} SSE endpoint and renders a live list of
- * messages. It displays a loading indicator while the connection is being
- * established and shows a user‑friendly error message if the stream fails.
+ * Component that displays a live stream of AI responses.
  *
- * The component is implemented as a **standalone** component using Angular
- * signals for reactive state management, which aligns with the project's
- * Angular 19 standards.
+ * The component subscribes to the `StreamService` and appends each incoming
+ * message to the displayed output. A bug existed where the subscription was
+ * never unsubscribed and the underlying SSE connection remained open after
+ * the component was removed from the view. This caused duplicate streams and
+ * unnecessary network usage. The fix adds `OnDestroy` handling that calls
+ * `StreamService.disconnect()` and unsubscribes from the observable.
  */
 @Component({
   selector: 'app-stream-viewer',
-  standalone: true,
-  imports: [CommonModule, NgIf, NgFor, AsyncPipe],
   templateUrl: './stream-viewer.component.html',
   styleUrls: ['./stream-viewer.component.css']
 })
-export class StreamViewerComponent implements OnInit {
-  /** Holds the streamed messages in order of arrival */
-  readonly messages = signal<string[]>([]);
+export class StreamViewerComponent implements OnInit, OnDestroy {
+  @Input() streamUrl!: string;
 
-  /** Indicates whether the SSE connection is still being established */
-  readonly loading = signal<boolean>(true);
+  /** Holds the concatenated stream output for display. */
+  public output = '';
 
-  /** Holds an error message when the stream fails */
-  readonly error = signal<string | null>(null);
+  private subscription?: Subscription;
 
   constructor(private readonly streamService: StreamService) {}
 
   ngOnInit(): void {
-    // Subscribe to the SSE Observable provided by StreamService.
-    // The service abstracts EventSource handling and returns a cold Observable.
-    this.streamService.getStream().subscribe({
+    if (!this.streamUrl) {
+      console.error('streamUrl input is required for StreamViewerComponent');
+      return;
+    }
+    this.subscription = this.streamService.connect(this.streamUrl).subscribe({
       next: (msg: string) => {
-        // Append the new message and turn off the loading indicator.
-        this.messages.update((list) => [...list, msg]);
-        this.loading.set(false);
+        this.output += msg;
       },
-      error: (err: unknown) => {
-        // Capture any error, surface a friendly message, and stop loading.
-        const message = err instanceof Error ? err.message : String(err);
-        this.error.set(`Streaming error: ${message}`);
-        this.loading.set(false);
+      error: (err) => {
+        console.error('Streaming error:', err);
+        this.output += '\n[Error receiving stream]';
       },
       complete: () => {
-        // Stream completed – keep the UI in a non‑loading state.
-        this.loading.set(false);
+        console.log('Streaming completed');
       }
     });
+  }
+
+  ngOnDestroy(): void {
+    // Unsubscribe from the observable to avoid memory leaks.
+    this.subscription?.unsubscribe();
+    // Ensure the SSE connection is closed.
+    this.streamService.disconnect();
   }
 }
