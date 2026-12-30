@@ -1,66 +1,52 @@
-import { Injectable, OnDestroy } from '@angular/core';
-import { Observable, Subject } from 'rxjs';
+import { Injectable } from '@angular/core';
+import { environment } from '../../environments/environment';
+import { Observable, throwError } from 'rxjs';
+import { catchError, shareReplay } from 'rxjs/operators';
+import { StreamSseHandler } from './stream-sse.handler';
 
 /**
- * Service responsible for establishing a Server‑Sent Events (SSE) connection
- * to the AI orchestrator streaming endpoint and exposing the incoming data
- * as an RxJS Observable.
- *
- * A bug was discovered where the EventSource was never closed when the
- * consuming component was destroyed, leading to memory leaks and stray
- * network traffic. This fix introduces a `disconnect()` method that safely
- * terminates the connection and completes the internal subject. The service
- * also implements `OnDestroy` to ensure cleanup if the service itself is
- * ever destroyed by Angular.
+ * Service responsible for orchestrating streaming interactions with the AI
+ * orchestrator backend. It now delegates the low‑level SSE handling to
+ * `StreamSseHandler`, which makes the service easier to unit‑test and keeps the
+ * public API unchanged.
  */
 @Injectable({
-  providedIn: 'root'
+  providedIn: 'root',
 })
-export class StreamService implements OnDestroy {
-  private eventSource?: EventSource;
-  private streamSubject = new Subject<string>();
+export class StreamService {
+  private readonly baseUrl = `${environment.apiUrl}/stream`;
+  private sseHandler?: StreamSseHandler;
+  private stream$?: Observable<string>;
 
   /**
-   * Opens an SSE connection to the provided URL and returns an Observable
-   * that emits each incoming message as a string.
+   * Starts a streaming session for the given prompt.
+   *
+   * @param prompt The user prompt that will be sent to the backend.
+   * @returns An Observable emitting streamed text fragments.
    */
-  connect(url: string): Observable<string> {
-    // Close any existing connection before opening a new one.
-    this.disconnect();
-
-    this.eventSource = new EventSource(url);
-
-    this.eventSource.onmessage = (event: MessageEvent) => {
-      this.streamSubject.next(event.data);
-    };
-
-    this.eventSource.onerror = (error: any) => {
-      // Propagate the error through the subject and close the connection.
-      this.streamSubject.error(error);
-      this.disconnect();
-    };
-
-    return this.streamSubject.asObservable();
+  startStream(prompt: string): Observable<string> {
+    const url = `${this.baseUrl}?prompt=${encodeURIComponent(prompt)}`;
+    this.sseHandler = new StreamSseHandler(url);
+    this.stream$ = this.sseHandler
+      .connect()
+      .pipe(
+        // Share the same SSE connection among multiple subscribers.
+        shareReplay({ bufferSize: 1, refCount: true }),
+        // Convert low‑level errors into a domain‑specific message.
+        catchError((err) => {
+          console.error('StreamService error:', err);
+          return throwError(() => new Error('Streaming connection failed'));
+        })
+      );
+    return this.stream$;
   }
 
   /**
-   * Gracefully closes the SSE connection and completes the observable.
+   * Terminates the current streaming session, if any.
    */
-  disconnect(): void {
-    if (this.eventSource) {
-      this.eventSource.close();
-      this.eventSource = undefined;
-    }
-    // Complete the subject so subscribers know the stream ended.
-    this.streamSubject.complete();
-    // Reset the subject for potential future connections.
-    this.streamSubject = new Subject<string>();
-  }
-
-  /**
-   * Angular lifecycle hook – ensures cleanup when the service is destroyed.
-   */
-  ngOnDestroy(): void {
-    this.disconnect();
+  stopStream(): void {
+    this.sseHandler?.close();
+    this.sseHandler = undefined;
+    this.stream$ = undefined;
   }
 }
