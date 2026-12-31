@@ -1,0 +1,25 @@
+<div class="p-4 max-w-2xl mx-auto">
+  <h2 class="text-xl font-bold mb-4">Document Summarization</h2>
+  <form (ngSubmit)="onSubmit()" class="space-y-4">
+    <textarea
+      [(ngModel)]="documentText()"
+      name="documentText"
+      rows="6"
+      class="w-full p-2 border rounded"
+      placeholder="Paste your document text here..."
+      required
+    ></textarea>
+    <button
+      type="submit"
+      [disabled]="loading()"
+      class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700"
+    >
+      {{ loading() ? 'Summarizing...' : 'Summarize' }}
+    </button>
+  </form>
+
+  <div *ngIf="summaryResult() !== null" class="mt-6 p-4 border rounded bg-gray-50">
+    <h3 class="font-semibold mb-2">Summary:</h3>
+    <p>{{ summaryResult() }}</p>
+  </div>
+</div>
