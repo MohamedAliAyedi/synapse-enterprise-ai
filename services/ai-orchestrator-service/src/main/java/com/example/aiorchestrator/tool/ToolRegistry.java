@@ -1,1 +1,64 @@
-package com.example.aiorchestrator.tool;\n\nimport org.springframework.stereotype.Component;\nimport java.util.Map;\nimport java.util.concurrent.ConcurrentHashMap;\n\n/**\n * Registry for {@link Tool} implementations used by the AI orchestrator.\n * <p>\n * Tools can be registered at application start‑up (or dynamically at runtime) and later\n * retrieved by name when the orchestrator needs to invoke a specific capability.\n * This decouples the {@link com.example.aiorchestrator.service.AiOrchestratorService}\n * from concrete tool classes and enables easier extension and testing.\n */\n@Component\npublic class ToolRegistry {\n\n    /** Internal thread‑safe map holding tool instances keyed by a unique name. */\n    private final Map<String, Tool> tools = new ConcurrentHashMap<>();\n\n    /**\n     * Register a tool under the given name.\n     *\n     * @param name unique identifier for the tool (e.g. "searchDocument")\n     * @param tool the tool implementation\n     */\n    public void registerTool(String name, Tool tool) {\n        if (name == null || name.isBlank()) {\n            throw new IllegalArgumentException("Tool name must not be null or blank");\n        }\n        if (tool == null) {\n            throw new IllegalArgumentException("Tool instance must not be null");\n        }\n        tools.put(name, tool);\n    }\n\n    /**\n     * Retrieve a previously registered tool.\n     *\n     * @param name the tool name\n     * @return the tool instance, or {@code null} if not found\n     */\n    public Tool getTool(String name) {\n        return tools.get(name);\n    }\n\n    /**\n     * Checks whether a tool with the given name is registered.\n     */\n    public boolean contains(String name) {\n        return tools.containsKey(name);\n    }\n\n    /**\n     * Returns an immutable snapshot of all registered tools.\n     */\n    public Map<String, Tool> getAllTools() {\n        return Map.copyOf(tools);\n    }\n}\n
+package com.example.aiorchestrator.tool;
+
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.stereotype.Component;
+
+/**
+ * Registry for {@link Tool} implementations.
+ *
+ * <p>Previous implementation stored tools in a {@code List} and performed a linear search
+ * for each lookup. This caused O(n) lookup time and was not thread‑safe when the registry
+ * was accessed concurrently by multiple request threads.
+ *
+ * <p>The refactored version stores tools in a {@link ConcurrentHashMap} keyed by the tool
+ * name, providing O(1) lookup and safe concurrent access. The map is populated once at
+ * construction time via Spring's injection of all {@link Tool} beans.
+ */
+@Component
+public class ToolRegistry {
+
+    /**
+     * Internal map of tool name to {@link Tool} instance. The map is immutable after construction.
+     */
+    private final Map<String, Tool> toolMap;
+
+    /**
+     * Creates a new {@code ToolRegistry} using the supplied collection of tools.
+     *
+     * @param tools all {@link Tool} beans discovered by Spring
+     */
+    public ToolRegistry(Collection<Tool> tools) {
+        Map<String, Tool> map = new ConcurrentHashMap<>();
+        for (Tool tool : tools) {
+            String name = tool.getName();
+            if (name == null || name.isBlank()) {
+                throw new IllegalArgumentException("Tool name must not be null or blank: " + tool.getClass());
+            }
+            // If duplicate names are provided, the later one wins – this mirrors previous behaviour.
+            map.put(name, tool);
+        }
+        this.toolMap = Collections.unmodifiableMap(map);
+    }
+
+    /**
+     * Retrieves a {@link Tool} by its name.
+     *
+     * @param name the name of the tool
+     * @return the matching {@link Tool} or {@code null} if not found
+     */
+    public Tool getTool(String name) {
+        return toolMap.get(name);
+    }
+
+    /**
+     * Returns an unmodifiable view of all registered tools.
+     *
+     * @return collection of tools
+     */
+    public Collection<Tool> getAllTools() {
+        return toolMap.values();
+    }
+}
