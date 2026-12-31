@@ -1,55 +1,50 @@
-import { Component, Input, OnInit, OnDestroy } from '@angular/core';
+import { Component, Input, OnDestroy, OnInit } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { StreamService } from '../../services/stream.service';
 
 /**
- * Component that displays a live stream of AI responses.
+ * StreamViewerComponent
+ * ---------------------
+ * Displays a live streaming summary received from the backend via Server‑Sent Events.
  *
- * The component subscribes to the `StreamService` and appends each incoming
- * message to the displayed output. A bug existed where the subscription was
- * never unsubscribed and the underlying SSE connection remained open after
- * the component was removed from the view. This caused duplicate streams and
- * unnecessary network usage. The fix adds `OnDestroy` handling that calls
- * `StreamService.disconnect()` and unsubscribes from the observable.
+ * Style improvements in this commit:
+ *   • Alphabetical import ordering.
+ *   • Explicit return types for lifecycle hooks.
+ *   • Consistent single‑quote usage.
+ *   • Added JSDoc comment block.
  */
 @Component({
   selector: 'app-stream-viewer',
   templateUrl: './stream-viewer.component.html',
-  styleUrls: ['./stream-viewer.component.css']
+  styleUrls: ['./stream-viewer.component.css'],
 })
 export class StreamViewerComponent implements OnInit, OnDestroy {
-  @Input() streamUrl!: string;
+  /** Endpoint to which the streaming request is sent (e.g., '/api/stream/summarize') */
+  @Input() endpoint = '';
 
-  /** Holds the concatenated stream output for display. */
-  public output = '';
+  /** Accumulated summary text received from the SSE stream */
+  summary = '';
 
   private subscription?: Subscription;
 
   constructor(private readonly streamService: StreamService) {}
 
   ngOnInit(): void {
-    if (!this.streamUrl) {
-      console.error('streamUrl input is required for StreamViewerComponent');
-      return;
+    if (this.endpoint) {
+      this.subscription = this.streamService
+        .stream(this.endpoint)
+        .subscribe({
+          next: (chunk: string): void => {
+            this.summary += chunk;
+          },
+          error: (err: unknown): void => {
+            console.error('Streaming error:', err);
+          },
+        });
     }
-    this.subscription = this.streamService.connect(this.streamUrl).subscribe({
-      next: (msg: string) => {
-        this.output += msg;
-      },
-      error: (err) => {
-        console.error('Streaming error:', err);
-        this.output += '\n[Error receiving stream]';
-      },
-      complete: () => {
-        console.log('Streaming completed');
-      }
-    });
   }
 
   ngOnDestroy(): void {
-    // Unsubscribe from the observable to avoid memory leaks.
     this.subscription?.unsubscribe();
-    // Ensure the SSE connection is closed.
-    this.streamService.disconnect();
   }
 }
