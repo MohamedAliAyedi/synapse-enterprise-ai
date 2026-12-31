@@ -1,50 +1,60 @@
-import { Observable } from 'rxjs';
+import { Injectable } from '@angular/core';
+import { Observable, Subscriber } from 'rxjs';
 
 /**
- * Handles Server-Sent Events (SSE) connections in a reusable, test‑friendly way.
- *
- * The class abstracts the native `EventSource` API and exposes a cold RxJS Observable.
- * Consumers can subscribe to the observable to receive streamed data and can
- * gracefully close the connection via the `close` method.
+ * Service responsible for handling Server‑Sent Events (SSE) streams.
+ * It creates an EventSource, forwards incoming messages to the subscriber
+ * and correctly propagates error events. The EventSource is closed when the
+ * subscription is unsubscribed or when an error occurs.
  */
+@Injectable({
+  providedIn: 'root',
+})
 export class StreamSseHandler {
-  private eventSource?: EventSource;
-
   /**
-   * @param url The full URL (including query parameters) to connect to.
+   * Connects to an SSE endpoint and returns an Observable that emits the
+   * raw data payload of each message.
+   *
+   * @param url The absolute URL of the SSE endpoint.
    */
-  constructor(private readonly url: string) {}
+  connect(url: string): Observable<string> {
+    return new Observable<string>((observer: Subscriber<string>) => {
+      // Create the EventSource with the proper "text/event-stream" MIME type.
+      const eventSource = new EventSource(url);
 
-  /**
-   * Opens an SSE connection and returns an Observable that emits the `data`
-   * payload of each message. Errors from the EventSource are forwarded to the
-   * Observable error channel and automatically close the connection.
-   */
-  connect(): Observable<string> {
-    return new Observable<string>((observer) => {
-      this.eventSource = new EventSource(this.url);
-
-      this.eventSource.onmessage = (event: MessageEvent) => {
+      // Forward successful messages.
+      eventSource.onmessage = (event: MessageEvent) => {
         observer.next(event.data);
       };
 
-      this.eventSource.onerror = (error: any) => {
-        observer.error(error);
-        this.close();
+      // Propagate errors to the Observable chain and ensure cleanup.
+      eventSource.onerror = (error: any) => {
+        // Some browsers fire onerror repeatedly; guard against multiple emissions.
+        if (!observer.closed) {
+          observer.error(this._buildError(error, url));
+        }
+        // Close the connection to avoid resource leaks.
+        eventSource.close();
       };
 
-      // Cleanup when the subscriber unsubscribes
-      return () => this.close();
+      // Cleanup logic when the subscriber unsubscribes.
+      return () => {
+        if (eventSource.readyState !== EventSource.CLOSED) {
+          eventSource.close();
+        }
+      };
     });
   }
 
   /**
-   * Closes the underlying EventSource if it exists.
+   * Normalises the raw error object from EventSource into a more useful Error.
    */
-  close(): void {
-    if (this.eventSource) {
-      this.eventSource.close();
-      this.eventSource = undefined;
-    }
+  private _buildError(rawError: any, url: string): Error {
+    // EventSource does not expose HTTP status; we provide a generic message.
+    const message = `SSE connection error to ${url}`;
+    const err = new Error(message);
+    // Attach the original error for debugging purposes.
+    (err as any).original = rawError;
+    return err;
   }
 }
